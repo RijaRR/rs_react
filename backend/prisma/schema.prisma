@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SuccessionStatus {
+  DRAFT
+  SUBMITTED
+  PAID
+}
+
+model Client {
+  id            String               @id @default(cuid())
+  email         String               @unique
+  passwordHash  String
+  firstName     String?
+  lastName      String?
+  phone         String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  refreshTokens ClientRefreshToken[]
+  successions   Succession[]
+
+  @@map("client")
+}
+
+model ClientRefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  clientId  String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("client_refresh_token")
+}
+
+model Succession {
+  id             String            @id @default(cuid())
+  clientId       String?
+  title          String
+  formDefinition Json
+  formData       Json              @default("{}")
+  currentStep    String?
+  status         SuccessionStatus  @default(DRAFT)
+  paid           Boolean           @default(false)
+  paymentIntentId String?          @unique
+  paidAt         DateTime?
+  submittedAt    DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  client         Client?           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  webhookEvents  StripeWebhookEvent[]
+
+  @@index([clientId])
+  @@index([status])
+  @@map("succession")
+}
+
+model StripeWebhookEvent {
+  id              String      @id
+  type            String
+  successionId    String?
+  paymentIntentId String?
+  processedAt     DateTime    @default(now())
+  succession      Succession? @relation(fields: [successionId], references: [id], onDelete: SetNull)
+
+  @@index([successionId])
+  @@index([paymentIntentId])
+  @@map("stripe_webhook_event")
+}

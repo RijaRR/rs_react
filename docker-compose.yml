@@ -1,0 +1,162 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: succession_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-succession}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-succession}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    image: node:20-alpine
+    container_name: succession_backend
+    restart: unless-stopped
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      PORT: ${BACKEND_PORT:-3001}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-succession}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-me-too}
+      STRIPE_PUBLIC_KEY: ${STRIPE_PUBLIC_KEY:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_DEV_MODE: ${STRIPE_DEV_MODE:-true}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@example.com}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+    ports:
+      - "${BACKEND_PORT:-3001}:3001"
+    volumes:
+      - ./backend:/app
+      - backend_node_modules:/app/node_modules
+    command:
+      - sh
+      - -lc
+      - |
+        set -e
+        if [ ! -s package.json ]; then
+          echo "backend/package.json est vide. Conteneur garde-fou en attente.";
+          tail -f /dev/null;
+        fi
+        mkdir -p /app/node_modules
+        PACKAGE_HASH="$$(sha256sum package.json | awk '{print $$1}')"
+        INSTALLED_HASH="$$(cat /app/node_modules/.package-json.sha256 2>/dev/null || true)"
+        if [ ! -d /app/node_modules/express ] || [ ! -x /app/node_modules/.bin/prisma ] || [ ! -d /app/node_modules/@prisma/client ]; then
+          echo "[backend] Installation des dependances..."
+          npm install --no-audit --no-fund
+          printf '%s' "$$PACKAGE_HASH" > /app/node_modules/.package-json.sha256
+        elif [ -z "$$INSTALLED_HASH" ]; then
+          echo "[backend] Initialisation du cache des dependances..."
+          printf '%s' "$$PACKAGE_HASH" > /app/node_modules/.package-json.sha256
+        elif [ "$$PACKAGE_HASH" != "$$INSTALLED_HASH" ]; then
+          echo "[backend] package.json a change, reinstallation des dependances..."
+          npm install --no-audit --no-fund
+          printf '%s' "$$PACKAGE_HASH" > /app/node_modules/.package-json.sha256
+        else
+          echo "[backend] Dependances deja a jour."
+        fi
+        if [ -f prisma/schema.prisma ] && [ -d prisma/migrations ]; then
+          echo "[backend] Application des migrations Prisma..."
+          if ! npx prisma migrate deploy; then
+            FIRST_MIGRATION="$$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | sort | head -n 1 | xargs -r basename)"
+            echo "[backend] Base existante sans historique Prisma detectee, alignement du schema local..."
+            npx prisma db push --accept-data-loss
+            if [ -n "$$FIRST_MIGRATION" ]; then
+              npx prisma migrate resolve --applied "$$FIRST_MIGRATION" || true
+            fi
+            npx prisma migrate deploy
+          fi
+          npx prisma generate
+        elif [ -f prisma/schema.prisma ]; then
+          echo "[backend] Aucun dossier de migration detecte, generation du client Prisma..."
+          npx prisma generate
+        fi
+        if npm pkg get scripts.dev | grep -qv '{}'; then
+          echo "[backend] Demarrage du script dev..."
+          npm run dev
+        elif npm pkg get scripts.start | grep -qv '{}'; then
+          echo "[backend] Demarrage du script start..."
+          npm run start
+        else
+          echo "Aucun script dev/start trouve dans backend/package.json.";
+          tail -f /dev/null;
+        fi
+
+  frontend:
+    image: node:20-alpine
+    container_name: succession_frontend
+    restart: unless-stopped
+    working_dir: /app
+    depends_on:
+      - backend
+    environment:
+      NODE_ENV: development
+      PORT: ${FRONTEND_PORT:-3000}
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+      VITE_STRIPE_PUBLIC_KEY: ${STRIPE_PUBLIC_KEY:-}
+      VITE_STRIPE_DEV_MODE: ${STRIPE_DEV_MODE:-true}
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    command:
+      - sh
+      - -lc
+      - |
+        if [ ! -s package.json ]; then
+          echo "frontend/package.json est vide. Conteneur garde-fou en attente.";
+          tail -f /dev/null;
+        fi
+        mkdir -p /app/node_modules
+        PACKAGE_HASH="$$(sha256sum package.json | awk '{print $$1}')"
+        INSTALLED_HASH="$$(cat /app/node_modules/.package-json.sha256 2>/dev/null || true)"
+        if [ ! -d /app/node_modules/vite ] || [ ! -d /app/node_modules/react ] || [ ! -d /app/node_modules/react-dom ]; then
+          echo "[frontend] Installation des dependances..."
+          npm install --no-audit --no-fund
+          printf '%s' "$$PACKAGE_HASH" > /app/node_modules/.package-json.sha256
+        elif [ -z "$$INSTALLED_HASH" ]; then
+          echo "[frontend] Initialisation du cache des dependances..."
+          printf '%s' "$$PACKAGE_HASH" > /app/node_modules/.package-json.sha256
+        elif [ "$$PACKAGE_HASH" != "$$INSTALLED_HASH" ]; then
+          echo "[frontend] package.json a change, mise a jour des dependances..."
+          npm install --no-audit --no-fund
+          printf '%s' "$$PACKAGE_HASH" > /app/node_modules/.package-json.sha256
+        else
+          echo "[frontend] Dependances deja a jour."
+        fi
+        ./node_modules/.bin/esbuild --version
+        sleep 2
+        if npm run | grep -q " dev"; then
+          npm run dev -- --host 0.0.0.0 --port ${FRONTEND_PORT:-3000}
+        elif npm run | grep -q " start"; then
+          npm run start -- --host 0.0.0.0 --port ${FRONTEND_PORT:-3000}
+        else
+          echo "Aucun script dev/start trouve dans frontend/package.json.";
+          tail -f /dev/null;
+        fi
+
+volumes:
+  postgres_data:
+  backend_node_modules:
+  frontend_node_modules:
