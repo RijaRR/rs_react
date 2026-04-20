@@ -6,6 +6,18 @@ docker composer up
 
 Il faut attendre vers **6 à 10 minutes** pour que tout soit pret.
 
+## Tests Unitaires
+
+Les tests unitaires couvrent la logique critique (validation wizard, webhooks, PDF). Ils peuvent être lancés directement via Docker :
+
+```bash
+# Lancer les tests du backend (Webhook & PDF)
+docker compose exec backend npm test
+
+# Lancer les tests du frontend (Wizard Validation)
+docker compose exec frontend npm test
+```
+
 ## Choix de gestion d'etat
 
 Pour ce cahier des charges, j'utiliserais **Zustand**.
