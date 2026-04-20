@@ -6,6 +6,8 @@ docker composer up
 
 Il faut attendre vers **6 à 10 minutes** pour que tout soit pret.
 
+Dans le .env, il faut mettre les clés en **mode test** de stripe.
+
 ## Tests Unitaires
 
 Les tests unitaires couvrent la logique critique (validation wizard, webhooks, PDF). Ils peuvent être lancés directement via Docker :
